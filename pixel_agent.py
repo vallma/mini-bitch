@@ -178,26 +178,23 @@ class PixelAgent(QWidget):
 
         if is_active == self.is_active:
             return
-
         self.is_active = is_active
 
         if is_active:
-            # Activo: camina y muestra VIBE CODING
             self.zzz_timer.stop()
             self.state     = "walk"
             self.direction = random.choice(["left", "right"])
             self.dx        = SPEED if self.direction == "right" else -SPEED
             self.max_ticks = WALK_T
             self.frame_idx = 0
-            self.bubble.show_text(self._vibe_text, self.x, self.y, self.fw)
         else:
-            # Inactivo: se queda quieta y empieza a dormitar
             self.state     = "idle"
             self.direction = "front"
             self.dx        = 0.0
             self.frame_idx = 0
-            self.bubble.hide()
             self.zzz_timer.start(ZZZ_INTERVAL)
+
+        self._update_bubble()
 
     def _check_status_file(self):
         try:
@@ -210,24 +207,39 @@ class PixelAgent(QWidget):
             return
         self._claude_status = status
 
-        if status == "cooking":
+        if status == "done":
+            self._done_hide_timer.start(3000)
+
+        self._update_bubble()
+
+    def _update_bubble(self):
+        """Muestra la burbuja correcta según prioridad."""
+        # Prioridad 1: Claude procesando
+        if self._claude_status == "cooking":
             self.zzz_timer.stop()
+            self.zzz_hide_timer.stop()
             self._done_hide_timer.stop()
             self.bubble.show_text("cooking 🍳", self.x, self.y, self.fw, color="#c05000")
-        elif status == "done":
+        # Prioridad 2: Claude terminó
+        elif self._claude_status == "done":
             self.zzz_timer.stop()
-            self._done_hide_timer.stop()
+            self.zzz_hide_timer.stop()
             self.bubble.show_text("lo tenemos 🎉", self.x, self.y, self.fw, color="#227722")
-            self._done_hide_timer.start(3000)   # desaparece a los 3s
-        # idle: no hace nada, el ZZZ sigue su ciclo normal
+        # Prioridad 3: Terminal activa → VIBE CODING
+        elif self.is_active:
+            self.bubble.show_text(self._vibe_text, self.x, self.y, self.fw, color="#333")
+        # Prioridad 4: inactiva → ocultar (ZZZ se lanza por timer)
+        else:
+            self.bubble.hide()
 
     def _clear_done_bubble(self):
         self._claude_status = "idle"
-        self.bubble.hide()
+        self._update_bubble()
 
     def _show_zzz(self):
-        self.bubble.show_text("ZZzzZZ 💤", self.x, self.y, self.fw, color="#888")
-        self.zzz_hide_timer.start(2000)  # se esconde a los 2s
+        if self._claude_status == "idle" and not self.is_active:
+            self.bubble.show_text("ZZzzZZ 💤", self.x, self.y, self.fw, color="#888")
+            self.zzz_hide_timer.start(2000)
 
     def _pick_new_walk_state(self):
         self.frame_idx = 0
@@ -257,8 +269,6 @@ class PixelAgent(QWidget):
             self.move(int(self.x), int(self.y))
             if self.bubble.isVisible():
                 self.bubble.move_to(self.x, self.y, self.fw)
-            if self._claude_status == "cooking":
-                self.bubble.show_text("cooking 🍳", self.x, self.y, self.fw, color="#c05000")
 
             self.frame_idx += 1
             self.tick      += 1
