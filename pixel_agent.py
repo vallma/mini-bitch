@@ -6,7 +6,8 @@ from PyQt5.QtWidgets import QApplication, QLabel, QWidget
 from PyQt5.QtCore import Qt, QTimer, QProcess
 from PyQt5.QtGui import QPixmap, QImage, QFont
 
-BASE     = os.path.join(os.path.dirname(os.path.abspath(__file__)), "CuteGirlCharacter_v1.0")
+ROOT     = os.path.dirname(os.path.abspath(__file__))
+BASE     = os.path.join(ROOT, "CuteGirlCharacter_v1.0")  # no se usa directamente ya
 TARGET_H = 80
 FPS      = 80
 SPEED    = 3
@@ -17,15 +18,15 @@ ZZZ_INTERVAL = 5000   # ms entre cada ZZzzZZ
 
 TRIGGER_APPS = {"Claude", "Terminal", "iTerm2", "iTerm", "Cursor", "Code", "Python", "python3"}
 
-# Zona donde puede caminar (% del ancho de pantalla)
-WALK_MIN = 0.2
-WALK_MAX = 0.8
+WALK_MIN    = 0.2
+WALK_MAX    = 0.8
+STATUS_FILE = "/tmp/pixel_agent_status"
 
 
-def load_frames(folder, prefix, count, target_h):
+def load_frames(base, folder, prefix, count, target_h):
     frames = []
     for i in range(1, count + 1):
-        path = os.path.join(BASE, folder, f"{prefix}{i}.png")
+        path = os.path.join(base, folder, f"{prefix}{i}.png")
         img  = QImage(path)
         w    = int(img.width() * target_h / img.height())
         img  = img.scaled(w, target_h, Qt.KeepAspectRatio, Qt.SmoothTransformation)
@@ -81,8 +82,11 @@ class Bubble(QWidget):
 
 
 class PixelAgent(QWidget):
-    def __init__(self):
+    def __init__(self, base, vibe_text="VIBE CODING ✨", offset_x=0):
         super().__init__()
+        self._base      = base
+        self._vibe_text = vibe_text
+        self._offset_x  = offset_x   # desplazamiento inicial en X para separarlas
 
         self.setWindowFlags(
             Qt.FramelessWindowHint |
@@ -95,12 +99,13 @@ class PixelAgent(QWidget):
 
         self.label = QLabel(self)
 
+        b = self._base
         self.animations = {
-            "idle_front":  load_frames("Idle/Idle-Front",   "Idle Front",    10, TARGET_H),
-            "idle_left":   load_frames("Idle/Idle-Left",    "Idle Left",     10, TARGET_H),
-            "idle_right":  load_frames("Idle/Idle-Right",   "Idle Right",    10, TARGET_H),
-            "walk_left":   load_frames("Walk/Walking Left", "Walking Left",  10, TARGET_H),
-            "walk_right":  load_frames("Walk/Walking Right","Walking Right", 10, TARGET_H),
+            "idle_front":  load_frames(b, "Idle/Idle-Front",   "Idle Front",    10, TARGET_H),
+            "idle_left":   load_frames(b, "Idle/Idle-Left",    "Idle Left",     10, TARGET_H),
+            "idle_right":  load_frames(b, "Idle/Idle-Right",   "Idle Right",    10, TARGET_H),
+            "walk_left":   load_frames(b, "Walk/Walking Left", "Walking Left",  10, TARGET_H),
+            "walk_right":  load_frames(b, "Walk/Walking Right","Walking Right", 10, TARGET_H),
         }
 
         first   = self.animations["idle_front"][0]
@@ -116,7 +121,8 @@ class PixelAgent(QWidget):
         self.xmax = int(self.sw * WALK_MAX) - self.fw
 
         self.y = float(self.sh - self.fh - DOCK_H)
-        self.x = float(random.randint(self.xmin, self.xmax))
+        start  = max(self.xmin, min(self.xmax, self.xmin + self._offset_x))
+        self.x = float(start)
 
         self.state       = "walk"
         self.direction   = random.choice(["left", "right"])
@@ -150,6 +156,15 @@ class PixelAgent(QWidget):
         self.zzz_hide_timer.setSingleShot(True)
         self.zzz_hide_timer.timeout.connect(self.bubble.hide)
 
+        # Estado de Claude (cooking / done / idle)
+        self._claude_status     = "idle"
+        self._done_hide_timer   = QTimer()
+        self._done_hide_timer.setSingleShot(True)
+        self._done_hide_timer.timeout.connect(self._clear_done_bubble)
+        self.status_timer = QTimer()
+        self.status_timer.timeout.connect(self._check_status_file)
+        self.status_timer.start(400)
+
     def _start_app_check(self):
         if self._process.state() == QProcess.NotRunning:
             self._process.start("osascript", [
@@ -174,7 +189,7 @@ class PixelAgent(QWidget):
             self.dx        = SPEED if self.direction == "right" else -SPEED
             self.max_ticks = WALK_T
             self.frame_idx = 0
-            self.bubble.show_text("VIBE CODING ✨", self.x, self.y, self.fw)
+            self.bubble.show_text(self._vibe_text, self.x, self.y, self.fw)
         else:
             # Inactivo: se queda quieta y empieza a dormitar
             self.state     = "idle"
@@ -183,6 +198,32 @@ class PixelAgent(QWidget):
             self.frame_idx = 0
             self.bubble.hide()
             self.zzz_timer.start(ZZZ_INTERVAL)
+
+    def _check_status_file(self):
+        try:
+            with open(STATUS_FILE, "r") as f:
+                status = f.read().strip()
+        except Exception:
+            return
+
+        if status == self._claude_status:
+            return
+        self._claude_status = status
+
+        if status == "cooking":
+            self.zzz_timer.stop()
+            self._done_hide_timer.stop()
+            self.bubble.show_text("cooking 🍳", self.x, self.y, self.fw, color="#c05000")
+        elif status == "done":
+            self.zzz_timer.stop()
+            self._done_hide_timer.stop()
+            self.bubble.show_text("lo tenemos 🎉", self.x, self.y, self.fw, color="#227722")
+            self._done_hide_timer.start(3000)   # desaparece a los 3s
+        # idle: no hace nada, el ZZZ sigue su ciclo normal
+
+    def _clear_done_bubble(self):
+        self._claude_status = "idle"
+        self.bubble.hide()
 
     def _show_zzz(self):
         self.bubble.show_text("ZZzzZZ 💤", self.x, self.y, self.fw, color="#888")
@@ -216,6 +257,8 @@ class PixelAgent(QWidget):
             self.move(int(self.x), int(self.y))
             if self.bubble.isVisible():
                 self.bubble.move_to(self.x, self.y, self.fw)
+            if self._claude_status == "cooking":
+                self.bubble.show_text("cooking 🍳", self.x, self.y, self.fw, color="#c05000")
 
             self.frame_idx += 1
             self.tick      += 1
@@ -232,8 +275,22 @@ class PixelAgent(QWidget):
 
 
 def main():
-    app   = QApplication(sys.argv)
-    agent = PixelAgent()
+    app    = QApplication(sys.argv)
+    base1  = os.path.join(ROOT, "CuteGirlCharacter_v1.0")
+    base2  = os.path.join(ROOT, "ChiSprite")
+
+    agents = []
+
+    if os.path.isdir(base1):
+        agents.append(PixelAgent(base1, vibe_text="VIBE CODING ✨", offset_x=0))
+
+    if os.path.isdir(base2):
+        agents.append(PixelAgent(base2, vibe_text="let's go! 🎀",   offset_x=200))
+
+    if not agents:
+        print("No sprite folders found.")
+        sys.exit(1)
+
     sys.exit(app.exec_())
 
 
